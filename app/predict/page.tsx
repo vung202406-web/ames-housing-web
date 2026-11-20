@@ -24,7 +24,7 @@ import {
   Sofa,
   ClipboardList,
 } from "lucide-react";
-
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 // ======================================================
 // QUICK ESTIMATE: 12 FEATURES
 // ======================================================
@@ -1012,7 +1012,7 @@ export default function PredictPage() {
 
       // SEND REQUEST TO FASTAPI
       const response = await fetch(
-        "http://127.0.0.1:8000/predict",
+        `${API_URL}/predict`,
         {
           method: "POST",
           headers: {
