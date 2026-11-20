@@ -1,0 +1,39 @@
+{
+    "project": "Ames Housing Price Prediction",
+    "model_name": "Final Baseline QuantileRegressor",
+    "model_parameters": {
+        "alpha": 0.001,
+        "quantile": 0.5
+    },
+    "preprocessing": {
+        "feature_engineering": "S4",
+        "outlier_handling": "IQR",
+        "n_features": 78
+    },
+    "target": {
+        "name": "SalePrice",
+        "transformation": "log1p",
+        "inverse_transformation": "expm1",
+        "prediction_unit": "USD"
+    },
+    "validation_metrics": {
+        "MAE": 13518.09,
+        "MSE": 379067700,
+        "RMSE": 19469.66,
+        "R2": 0.9396,
+        "MAPE_percent": 8.6821,
+        "Median_AE": 9367.497,
+        "Max_Error": 86185.54
+    },
+    "test_metrics": {
+        "MAE": 13993.9618,
+        "MSE": 650930600,
+        "RMSE": 25513.3425,
+        "R2": 0.9145,
+        "MAPE_percent": 8.1222,
+        "Median_AE": 8197.67,
+        "Max_Error": 198673.0
+    },
+    "n_training_samples": 1022,
+    "sklearn_version": "1.6.1"
+}
