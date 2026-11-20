@@ -2,9 +2,12 @@
 import json
 import sys
 import time
-import sqlite3
+import os
 from pathlib import Path
 from typing import Any
+
+import psycopg
+from dotenv import load_dotenv
 
 import joblib
 import numpy as np
@@ -21,6 +24,15 @@ from sklearn.base import BaseEstimator, TransformerMixin
 # =========================================================
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# Load environment variables from backend/.env
+load_dotenv(BASE_DIR / ".env")
+
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+if not DATABASE_URL:
+    raise ValueError("DATABASE_URL is not configured.")
+
 MODEL_DIR = BASE_DIR / "models"
 
 MODEL_PATH = MODEL_DIR / "final_model.pkl"
@@ -30,25 +42,37 @@ METADATA_PATH = MODEL_DIR / "model_metadata.json"
 # DATABASE
 # =========================================================
 
-DB_PATH = BASE_DIR / "prediction_history.db"
+
+# =========================================================
+# DATABASE - NEON POSTGRESQL
+# =========================================================
+
+from psycopg.rows import dict_row
+
+
+def get_db_connection():
+    return psycopg.connect(
+        DATABASE_URL,
+        row_factory=dict_row
+    )
+
+
 def init_database():
-    conn = sqlite3.connect(DB_PATH)
-
-    conn.execute("""
-        CREATE TABLE IF NOT EXISTS prediction_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TEXT NOT NULL,
-            mode TEXT NOT NULL,
-            predicted_price_usd REAL NOT NULL,
-            input_data TEXT NOT NULL
-        )
-    """)
-
-    conn.commit()
-    conn.close()
+    with get_db_connection() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS prediction_history (
+                id BIGSERIAL PRIMARY KEY,
+                created_at TIMESTAMP NOT NULL,
+                mode TEXT NOT NULL,
+                predicted_price_usd DOUBLE PRECISION NOT NULL,
+                input_data JSONB NOT NULL
+            )
+        """)
 
 
 init_database()
+
+
 def save_prediction_history(payload, prediction):
     mode = payload.get(
         "_mode",
@@ -61,25 +85,22 @@ def save_prediction_history(payload, prediction):
         if key != "_mode"
     }
 
-    conn = sqlite3.connect(DB_PATH)
-
-    conn.execute("""
-        INSERT INTO prediction_history (
-            created_at,
+    with get_db_connection() as conn:
+        conn.execute("""
+            INSERT INTO prediction_history (
+                created_at,
+                mode,
+                predicted_price_usd,
+                input_data
+            )
+            VALUES (%s, %s, %s, %s::jsonb)
+        """, (
+            time.strftime("%Y-%m-%d %H:%M:%S"),
             mode,
-            predicted_price_usd,
-            input_data
-        )
-        VALUES (?, ?, ?, ?)
-    """, (
-        time.strftime("%Y-%m-%d %H:%M:%S"),
-        mode,
-        float(prediction),
-        json.dumps(input_data, ensure_ascii=False)
-    ))
+            float(prediction),
+            json.dumps(input_data, ensure_ascii=False)
+        ))
 
-    conn.commit()
-    conn.close()
 # =========================================================
 # 2. CUSTOM TRANSFORMER
 # Required when loading the saved pipeline
@@ -524,6 +545,7 @@ def predict(payload: dict[str, Any] = Body(...)):
             detail=f"Prediction failed: {str(e)}"
         )
 
+
 # =========================================================
 # 9. PREDICTION HISTORY ENDPOINT
 # =========================================================
@@ -532,27 +554,28 @@ def predict(payload: dict[str, Any] = Body(...)):
 def get_prediction_history():
 
     try:
-        conn = sqlite3.connect(DB_PATH)
-        conn.row_factory = sqlite3.Row
-
-        rows = conn.execute("""
-            SELECT
-                id,
-                created_at,
-                mode,
-                predicted_price_usd,
-                input_data
-            FROM prediction_history
-            ORDER BY id DESC
-        """).fetchall()
-
-        conn.close()
+        with get_db_connection() as conn:
+            rows = conn.execute("""
+                SELECT
+                    id,
+                    created_at,
+                    mode,
+                    predicted_price_usd,
+                    input_data
+                FROM prediction_history
+                ORDER BY id DESC
+            """).fetchall()
 
         history = []
 
         for row in rows:
             item = dict(row)
-            item["input_data"] = json.loads(item["input_data"])
+
+            # Convert PostgreSQL datetime to string
+            item["created_at"] = item["created_at"].strftime(
+                "%Y-%m-%d %H:%M:%S"
+            )
+
             history.append(item)
 
         return {
