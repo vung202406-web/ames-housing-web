@@ -1011,6 +1011,7 @@ export default function PredictPage() {
       }
 
       // SEND REQUEST TO FASTAPI
+      const requestBody = { ...payload, _mode: activeMode };
       const response = await fetch(
         `${API_URL}/predict`,
         {
@@ -1018,7 +1019,7 @@ export default function PredictPage() {
           headers: {
             "Content-Type": "application/json",
           },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(requestBody),
         }
       );
 

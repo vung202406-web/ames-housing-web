@@ -10,6 +10,7 @@ import psycopg
 from dotenv import load_dotenv
 
 import joblib
+import cloudpickle
 import numpy as np
 import pandas as pd
 
@@ -37,6 +38,9 @@ MODEL_DIR = BASE_DIR / "models"
 
 MODEL_PATH = MODEL_DIR / "final_model.pkl"
 SCHEMA_PATH = MODEL_DIR / "feature_schema.json"
+INPUT_SCHEMA_PATH = MODEL_DIR / "input_schema.json"
+QUICK_MODEL_PATH = MODEL_DIR / "quick_model.pkl"
+QUICK_SCHEMA_PATH = MODEL_DIR / "quick_schema.json"
 METADATA_PATH = MODEL_DIR / "model_metadata.json"
 # =========================================================
 # DATABASE
@@ -73,11 +77,17 @@ def init_database():
 init_database()
 
 
-def save_prediction_history(payload, prediction):
-    mode = payload.get(
+def save_prediction_history(payload, prediction, mode: str | None = None):
+    resolved_mode = mode or payload.get(
         "_mode",
         "Quick" if len(payload) <= 15 else "Advanced"
     )
+    if isinstance(resolved_mode, str):
+        resolved_mode = (
+            "Quick"
+            if resolved_mode.strip().lower() == "quick"
+            else "Advanced"
+        )
 
     input_data = {
         key: value
@@ -96,7 +106,7 @@ def save_prediction_history(payload, prediction):
             VALUES (%s, %s, %s, %s::jsonb)
         """, (
             time.strftime("%Y-%m-%d %H:%M:%S"),
-            mode,
+            resolved_mode,
             float(prediction),
             json.dumps(input_data, ensure_ascii=False)
         ))
@@ -128,40 +138,38 @@ class Clipper(BaseEstimator, TransformerMixin):
         return self
 
     def transform(self, X):
-        print("CLIP DEBUG 1: Entered transform", flush=True)
-
         X_df = pd.DataFrame(X)
-
-        print("CLIP DEBUG 2: Input shape:", X_df.shape, flush=True)
-        print("CLIP DEBUG 3: Checking fitted bounds", flush=True)
-
-        print(
-            "Lower bounds:",
-            type(self.lo_),
-            self.lo_.shape,
-            flush=True
-        )
-
-        print(
-            "Upper bounds:",
-            type(self.hi_),
-            self.hi_.shape,
-            flush=True
-        )
-
         result = X_df.clip(
             lower=self.lo_,
             upper=self.hi_,
             axis=1
         )
-
-        print("CLIP DEBUG 4: Clip completed", flush=True)
-
         return result.values
 
 
 # Register custom transformer for loading the saved model
 sys.modules["__main__"].Clipper = Clipper
+
+
+def load_pipeline(path: Path):
+    try:
+        with open(path, "rb") as f:
+            loaded = cloudpickle.load(f)
+    except Exception:
+        loaded = joblib.load(path)
+
+    preprocessor = loaded.named_steps.get("pre")
+    if preprocessor is not None and "num" in preprocessor.named_transformers_:
+        num_pipe = preprocessor.named_transformers_["num"]
+        if hasattr(num_pipe, "named_steps") and "clip" in num_pipe.named_steps:
+            num_pipe.named_steps["clip"].__class__ = Clipper
+
+    estimator = loaded.named_steps["model"]
+    assert estimator.alpha == 0.001 and estimator.quantile == 0.5, (
+        f"Unexpected model params in {path.name}: "
+        f"alpha={estimator.alpha}, quantile={estimator.quantile}"
+    )
+    return loaded
 
 
 # =========================================================
@@ -174,6 +182,12 @@ if not MODEL_PATH.exists():
 if not SCHEMA_PATH.exists():
     raise FileNotFoundError(f"Schema not found: {SCHEMA_PATH}")
 
+if not QUICK_MODEL_PATH.exists():
+    raise FileNotFoundError(f"Quick model not found: {QUICK_MODEL_PATH}")
+
+if not QUICK_SCHEMA_PATH.exists():
+    raise FileNotFoundError(f"Quick schema not found: {QUICK_SCHEMA_PATH}")
+
 if not METADATA_PATH.exists():
     raise FileNotFoundError(f"Metadata not found: {METADATA_PATH}")
 
@@ -181,17 +195,22 @@ if not METADATA_PATH.exists():
 with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
     schema = json.load(f)
 
+with open(QUICK_SCHEMA_PATH, "r", encoding="utf-8") as f:
+    quick_schema = json.load(f)
+
 with open(METADATA_PATH, "r", encoding="utf-8") as f:
     metadata = json.load(f)
 
+input_schema = {}
+if INPUT_SCHEMA_PATH.exists():
+    with open(INPUT_SCHEMA_PATH, "r", encoding="utf-8") as f:
+        input_schema = json.load(f)
 
-# Load complete fitted pipeline
-model = joblib.load(MODEL_PATH)
+ADVANCED_DEFAULTS = input_schema.get("defaults", {})
 
-print("MODEL TYPE:", type(model), flush=True)
-print("MODEL STEPS:", model.named_steps.keys(), flush=True)
-print("MODEL DETAILS:", model, flush=True)
-
+# Load complete fitted pipelines
+model = load_pipeline(MODEL_PATH)
+quick_model = load_pipeline(QUICK_MODEL_PATH)
 
 FEATURE_COLUMNS = schema["feature_columns"]
 FEATURE_DTYPES = schema["feature_dtypes"]
@@ -217,39 +236,13 @@ NUMERICAL_COLUMNS = [
     if FEATURE_DTYPES[col] != "object"
 ]
 
-
-
-# =========================================================
-# REBIND SAVED CLIPPER TO CURRENT CLASS
-# =========================================================
-
-preprocessor_check = model.named_steps["pre"]
-
-clipper_check = (
-    preprocessor_check
-    .named_transformers_["num"]
-    .named_steps["clip"]
-)
-
-print("BEFORE REBIND:", type(clipper_check), flush=True)
-print("CURRENT CLASS:", Clipper, flush=True)
-
-# Rebind the loaded object to the current Clipper class
-clipper_check.__class__ = Clipper
-
-print("AFTER REBIND:", type(clipper_check), flush=True)
-print(
-    "CLIPPER SAME CLASS:",
-    isinstance(clipper_check, Clipper),
-    flush=True
-)
-
-print(
-    "CLIPPER FITTED BOUNDS:",
-    hasattr(clipper_check, "lo_"),
-    hasattr(clipper_check, "hi_"),
-    flush=True
-)
+QUICK_COLUMNS = quick_schema["feature_columns"]
+QUICK_DTYPES = quick_schema["feature_dtypes"]
+QUICK_DEFAULTS = quick_schema.get("defaults", {})
+QUICK_CATEGORICAL_COLUMNS = [
+    col for col in QUICK_COLUMNS
+    if QUICK_DTYPES[col] == "object"
+]
 
 
 
@@ -282,6 +275,64 @@ app.add_middleware(
 # 5. NORMALIZE RAW INPUT
 # =========================================================
 
+def resolve_mode(payload: dict[str, Any]) -> str:
+    raw_mode = payload.get("_mode")
+    if isinstance(raw_mode, str):
+        norm = raw_mode.strip().lower()
+        if norm == "quick":
+            return "Quick"
+        if norm == "advanced":
+            return "Advanced"
+
+    feature_keys = [k for k in payload.keys() if k != "_mode"]
+    if len(feature_keys) <= len(QUICK_COLUMNS) and all(
+        k in QUICK_COLUMNS for k in feature_keys
+    ):
+        return "Quick"
+    return "Advanced"
+
+
+def _parse_numeric(value: Any, col: str) -> float:
+    try:
+        numeric_value = float(value)
+        if not np.isfinite(numeric_value):
+            raise ValueError
+        return numeric_value
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid numeric value for {col}"
+        )
+
+
+def normalize_quick_input(payload: dict[str, Any]) -> pd.DataFrame:
+    normalized = {}
+
+    for col in QUICK_COLUMNS:
+        value = payload.get(col)
+
+        if col in QUICK_CATEGORICAL_COLUMNS:
+            if value is None or str(value).strip() == "":
+                normalized[col] = str(QUICK_DEFAULTS.get(col, "None"))
+            else:
+                normalized[col] = str(value).strip()
+        else:
+            if value is None or value == "":
+                default_val = QUICK_DEFAULTS.get(col, np.nan)
+                normalized[col] = (
+                    float(default_val)
+                    if default_val is not None and not pd.isna(default_val)
+                    else np.nan
+                )
+            else:
+                normalized[col] = _parse_numeric(value, col)
+
+    return pd.DataFrame(
+        [normalized],
+        columns=QUICK_COLUMNS
+    )
+
+
 def normalize_input(payload: dict[str, Any]) -> pd.DataFrame:
 
     normalized = {}
@@ -293,29 +344,22 @@ def normalize_input(payload: dict[str, Any]) -> pd.DataFrame:
         if col in CATEGORICAL_COLUMNS:
 
             if value is None or str(value).strip() == "":
-                normalized[col] = "None"
+                normalized[col] = str(ADVANCED_DEFAULTS.get(col, "None"))
             else:
                 normalized[col] = str(value).strip()
 
         else:
 
             if value is None or value == "":
-                normalized[col] = np.nan
+                default_val = ADVANCED_DEFAULTS.get(col, np.nan)
+                normalized[col] = (
+                    float(default_val)
+                    if default_val is not None and not pd.isna(default_val)
+                    else np.nan
+                )
 
             else:
-                try:
-                    numeric_value = float(value)
-
-                    if not np.isfinite(numeric_value):
-                        raise ValueError
-
-                    normalized[col] = numeric_value
-
-                except (TypeError, ValueError):
-                    raise HTTPException(
-                        status_code=422,
-                        detail=f"Invalid numeric value for {col}"
-                    )
+                normalized[col] = _parse_numeric(value, col)
 
     return pd.DataFrame(
         [normalized],
@@ -361,6 +405,7 @@ def home():
     return {
         "message": "Ames Housing Prediction API is running.",
         "model": metadata["model_name"],
+        "quick_model": "Quick Baseline QuantileRegressor (15 Features)",
         "status": "ready"
     }
 
@@ -371,7 +416,9 @@ def health():
     return {
         "status": "healthy",
         "model_loaded": model is not None,
-        "n_features": len(FEATURE_COLUMNS)
+        "n_features": len(FEATURE_COLUMNS),
+        "quick_model_loaded": quick_model is not None,
+        "quick_n_features": len(QUICK_COLUMNS)
     }
 
 
@@ -383,127 +430,20 @@ def health():
 def predict(payload: dict[str, Any] = Body(...)):
 
     try:
-        print("\nDEBUG 1: Request received", flush=True)
+        mode = resolve_mode(payload)
 
-        # Step 1: Normalize raw input
-        X = normalize_input(payload)
+        if mode == "Quick":
+            X_quick = normalize_quick_input(payload)
+            prediction_log = quick_model.predict(X_quick)
+            model_name = "Quick Baseline QuantileRegressor (15 Features)"
+        else:
+            X = normalize_input(payload)
+            X = add_feature_engineering(X)
+            X = X[FEATURE_COLUMNS]
+            prediction_log = model.predict(X)
+            model_name = metadata["model_name"]
 
-        print(
-            "DEBUG 2: Normalize completed",
-            X.shape,
-            flush=True
-        )
-
-        # Step 2: Feature engineering
-        X = add_feature_engineering(X)
-
-        print(
-            "DEBUG 3: Feature engineering completed",
-            X.shape,
-            flush=True
-        )
-
-        # Step 3: Feature ordering
-        X = X[FEATURE_COLUMNS]
-
-        print(
-            "DEBUG 4: Feature ordering completed",
-            X.shape,
-            flush=True
-        )
-
-        # Step 4: Inspect preprocessing branches
-        print(
-            "\nDEBUG 5A: Starting preprocessing diagnostics",
-            flush=True
-        )
-
-        preprocessor = model.named_steps["pre"]
-        estimator = model.named_steps["model"]
-
-        for branch_name, transformer, columns in preprocessor.transformers_:
-
-            if isinstance(transformer, str):
-                continue
-
-            print(
-                f"\nDEBUG: Starting branch [{branch_name}]",
-                flush=True
-            )
-
-            X_part = X.loc[:, columns]
-
-            # Numerical pipeline
-            if hasattr(transformer, "steps"):
-
-                current = X_part
-
-                for step_name, step in transformer.steps:
-
-                    print(
-                        f"DEBUG: Starting step [{step_name}]",
-                        flush=True
-                    )
-
-                    start_time = time.time()
-
-                    current = step.transform(current)
-
-                    print(
-                        f"DEBUG: Step [{step_name}] completed",
-                        f"Shape: {current.shape}",
-                        f"Time: {time.time() - start_time:.2f}s",
-                        flush=True
-                    )
-
-            # Categorical transformers
-            else:
-
-                start_time = time.time()
-
-                result = transformer.transform(X_part)
-
-                print(
-                    f"DEBUG: Branch [{branch_name}] completed",
-                    f"Shape: {result.shape}",
-                    f"Time: {time.time() - start_time:.2f}s",
-                    flush=True
-                )
-
-        print(
-            "\nDEBUG 5B: All preprocessing diagnostics completed",
-            flush=True
-        )
-
-        # Step 5: Run complete fitted preprocessor
-        print(
-            "DEBUG 5C: Starting complete preprocessor",
-            flush=True
-        )
-
-        X_transformed = preprocessor.transform(X)
-
-        print(
-            "DEBUG 5D: Preprocessing completed",
-            X_transformed.shape,
-            flush=True
-        )
-
-        # Step 6: Model prediction
-        print(
-            "DEBUG 6A: Starting QuantileRegressor",
-            flush=True
-        )
-
-        prediction_log = estimator.predict(X_transformed)
-
-        print(
-            "DEBUG 6B: QuantileRegressor completed",
-            prediction_log,
-            flush=True
-        )
-
-        # Step 7: Convert log prediction back to USD
+        # Convert log prediction back to USD
         prediction_usd = np.expm1(prediction_log[0])
 
         if not np.isfinite(prediction_usd):
@@ -516,20 +456,14 @@ def predict(payload: dict[str, Any] = Body(...)):
                 "Model returned a negative house price."
             )
 
-        print(
-            "DEBUG 7: Final prediction:",
-            prediction_usd,
-            "USD",
-            flush=True
-        )
-
         # Save successful prediction to database
-        save_prediction_history(payload, prediction_usd)
+        save_prediction_history(payload, prediction_usd, mode=mode)
         return {
             "success": True,
             "predicted_price_usd": round(float(prediction_usd), 2),
             "currency": "USD",
-            "model": metadata["model_name"]
+            "model": model_name,
+            "mode": mode
         }
 
     except HTTPException:

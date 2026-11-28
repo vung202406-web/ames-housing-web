@@ -1,0 +1,159 @@
+{
+  "n_features": 15,
+  "feature_columns": [
+    "OverallQual",
+    "OverallCond",
+    "Neighborhood",
+    "GrLivArea",
+    "2ndFlrSF",
+    "TotalBsmtSF",
+    "GarageCars",
+    "GarageArea",
+    "YearBuilt",
+    "YearRemodAdd",
+    "FullBath",
+    "BedroomAbvGr",
+    "LotArea",
+    "Exterior1st",
+    "YrSold"
+  ],
+  "feature_dtypes": {
+    "OverallQual": "int64",
+    "OverallCond": "int64",
+    "Neighborhood": "object",
+    "GrLivArea": "int64",
+    "2ndFlrSF": "int64",
+    "TotalBsmtSF": "int64",
+    "GarageCars": "int64",
+    "GarageArea": "int64",
+    "YearBuilt": "int64",
+    "YearRemodAdd": "int64",
+    "FullBath": "int64",
+    "BedroomAbvGr": "int64",
+    "LotArea": "int64",
+    "Exterior1st": "object",
+    "YrSold": "int64"
+  },
+  "defaults": {
+    "OverallQual": 6.0,
+    "OverallCond": 5.0,
+    "Neighborhood": "NAmes",
+    "GrLivArea": 1476.5,
+    "2ndFlrSF": 0.0,
+    "TotalBsmtSF": 995.0,
+    "GarageCars": 2.0,
+    "GarageArea": 484.0,
+    "YearBuilt": 1972.0,
+    "YearRemodAdd": 1994.0,
+    "FullBath": 2.0,
+    "BedroomAbvGr": 3.0,
+    "LotArea": 9600.0,
+    "Exterior1st": "VinylSd",
+    "YrSold": 2008.0
+  },
+  "fields": {
+    "OverallQual": {
+      "type": "numeric",
+      "default": 6.0
+    },
+    "OverallCond": {
+      "type": "numeric",
+      "default": 5.0
+    },
+    "Neighborhood": {
+      "type": "categorical",
+      "default": "NAmes",
+      "options": [
+        "Blmngtn",
+        "Blueste",
+        "BrDale",
+        "BrkSide",
+        "ClearCr",
+        "CollgCr",
+        "Crawfor",
+        "Edwards",
+        "Gilbert",
+        "IDOTRR",
+        "MeadowV",
+        "Mitchel",
+        "NAmes",
+        "NPkVill",
+        "NWAmes",
+        "NoRidge",
+        "NridgHt",
+        "OldTown",
+        "SWISU",
+        "Sawyer",
+        "SawyerW",
+        "Somerst",
+        "StoneBr",
+        "Timber",
+        "Veenker"
+      ]
+    },
+    "GrLivArea": {
+      "type": "numeric",
+      "default": 1476.5
+    },
+    "2ndFlrSF": {
+      "type": "numeric",
+      "default": 0.0
+    },
+    "TotalBsmtSF": {
+      "type": "numeric",
+      "default": 995.0
+    },
+    "GarageCars": {
+      "type": "numeric",
+      "default": 2.0
+    },
+    "GarageArea": {
+      "type": "numeric",
+      "default": 484.0
+    },
+    "YearBuilt": {
+      "type": "numeric",
+      "default": 1972.0
+    },
+    "YearRemodAdd": {
+      "type": "numeric",
+      "default": 1994.0
+    },
+    "FullBath": {
+      "type": "numeric",
+      "default": 2.0
+    },
+    "BedroomAbvGr": {
+      "type": "numeric",
+      "default": 3.0
+    },
+    "LotArea": {
+      "type": "numeric",
+      "default": 9600.0
+    },
+    "Exterior1st": {
+      "type": "categorical",
+      "default": "VinylSd",
+      "options": [
+        "AsbShng",
+        "AsphShn",
+        "BrkComm",
+        "BrkFace",
+        "CBlock",
+        "CemntBd",
+        "HdBoard",
+        "MetalSd",
+        "Plywood",
+        "Stone",
+        "Stucco",
+        "VinylSd",
+        "Wd Sdng",
+        "WdShing"
+      ]
+    },
+    "YrSold": {
+      "type": "numeric",
+      "default": 2008.0
+    }
+  }
+}
